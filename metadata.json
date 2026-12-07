@@ -1,0 +1,6 @@
+{
+  "name": "Bornomala Studio",
+  "description": "Custom Bangla Keyboard Builder with per-key styling, Avro phonetic mapping, multi-tap rules, voice typing, live wallpapers, and Android IME project export.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
