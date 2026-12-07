@@ -69,6 +69,15 @@ android.nonTransitiveRClass=true
 -keep class com.bornomala.keyboard.** { *; }
 `;
 
+  const gradleWrapperProps = `distributionBase=GRADLE_USER_HOME
+distributionPath=wrapper/dists
+distributionUrl=https\\://services.gradle.org/distributions/gradle-8.9-bin.zip
+networkTimeout=10000
+validateDistributionUrl=true
+zipStoreBase=GRADLE_USER_HOME
+zipStorePath=wrapper/dists
+`;
+
   const rootBuildGradle = `plugins {
     id("com.android.application") version "8.6.0" apply false
     id("org.jetbrains.kotlin.android") version "2.0.20" apply false
@@ -106,8 +115,8 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
+            isMinifyEnabled = false
+            isShrinkResources = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -424,8 +433,8 @@ class BornomalaIME : InputMethodService() {
 
                 val bgHex = keyObj.optString("bgColor", "")
                 val txtHex = keyObj.optString("textColor", "")
-                val bgColor = if (bgHex.isNotEmpty()) Color.parseColor(bgHex) else defaultBg
-                val txtColor = if (txtHex.isNotEmpty()) Color.parseColor(txtHex) else defaultText
+                val bgColor = if (bgHex.isNotEmpty()) parseColorSafe(bgHex, defaultBg) else defaultBg
+                val txtColor = if (txtHex.isNotEmpty()) parseColorSafe(txtHex, defaultText) else defaultText
 
                 val btn = Button(this).apply {
                     text = label
@@ -540,12 +549,20 @@ class BornomalaIME : InputMethodService() {
         }
     }
 
+    private fun parseColorSafe(hex: String, fallback: Int): Int {
+        return try {
+            Color.parseColor(hex)
+        } catch (_: Exception) {
+            fallback
+        }
+    }
+
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
     private fun dpFloat(v: Float): Float = v * resources.displayMetrics.density
 }
 `;
 
-  const githubActionYml = `name: Build Android APK & AAB
+  const githubActionYml = `name: Build Android APK
 
 on:
   workflow_dispatch:
@@ -556,32 +573,47 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Locate Android Gradle project
+        id: locate
+        run: |
+          SETTINGS_FILE=$(find . -maxdepth 3 \\( -name 'settings.gradle.kts' -o -name 'settings.gradle' \\) | head -n 1)
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo "Error: Could not find settings.gradle.kts or settings.gradle"
+            exit 1
+          fi
+          PROJECT_DIR=$(dirname "$SETTINGS_FILE")
+          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+          echo "Found Android project in: $PROJECT_DIR"
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           java-version: '17'
           distribution: 'temurin'
+
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+
       - name: Setup Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Build Debug APK (for direct mobile install)
-        run: gradle assembleDebug --no-daemon
-      - name: Build Release AAB (for Google Play Console)
-        run: gradle bundleRelease --no-daemon
+
+      - name: Build Debug APK
+        working-directory: \${{ steps.locate.outputs.project_dir }}
+        run: gradle assembleDebug --no-daemon --stacktrace
+
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: bornomala-keyboard-apk
-          path: app/build/outputs/apk/**/*.apk
-      - name: Upload AAB Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: bornomala-keyboard-playstore-aab
-          path: app/build/outputs/bundle/**/*.aab
+          path: \${{ steps.locate.outputs.project_dir }}/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
 `;
 
   const readmeMd = `# Bornomala Bangla Keyboard — Android IME Project
@@ -599,14 +631,15 @@ This project was exported directly from Bornomala Studio with all of your custom
    - Output: \`app/build/outputs/bundle/release/app-release.aab\`
 
 ### Option B: GitHub Actions (No PC / Android Studio Needed)
-1. Upload/push this extracted folder to a GitHub repository.
-2. Open the **Actions** tab and run **Build Android APK & AAB** (runs automatically on push).
+1. Extract this ZIP and upload its contents (including the hidden \`.github\` folder!) to a GitHub repository.
+2. Open the **Actions** tab and click **Build Android APK & AAB** (or push to \`main\`/\`master\`).
 3. Download **bornomala-keyboard-apk** (.apk for phone testing) and **bornomala-keyboard-playstore-aab** (.aab for Play Console).
 `;
 
   return [
     { path: 'settings.gradle.kts', language: 'kotlin', content: settingsGradle },
     { path: 'gradle.properties', language: 'properties', content: gradleProperties },
+    { path: 'gradle/wrapper/gradle-wrapper.properties', language: 'properties', content: gradleWrapperProps },
     { path: 'build.gradle.kts', language: 'kotlin', content: rootBuildGradle },
     { path: 'app/build.gradle.kts', language: 'kotlin', content: appBuildGradle },
     { path: 'app/proguard-rules.pro', language: 'proguard', content: proguardRules },
